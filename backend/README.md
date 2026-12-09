@@ -86,6 +86,16 @@ npm test
 
 Tests use the built-in Node.js test runner and native fetch.
 
+## Demo post seed
+
+If the `posts` table is empty, the repeatable seed script can insert 12 fictional published articles across the supported categories, including three featured stories:
+
+```powershell
+npm run seed:demo
+```
+
+The script skips seeding when any post already exists, uses a transaction and a MySQL advisory lock, and never overwrites existing users or posts. If needed, it creates one fictional author with a cryptographically generated, undisclosed password hash. The script requires the manually configured database environment and an already-applied post-status migration. It is never run by application startup or automated tests.
+
 ## Health endpoint
 
 ```text
@@ -163,7 +173,7 @@ CORS allows only the configured `FRONTEND_URL`, with credentials enabled and onl
 - `Content-Type: application/json`
 - `X-SnapBlog-Request: 1`
 
-Missing or untrusted origins, unsupported content types and absent custom headers are rejected. These requirements prevent ordinary cross-origin HTML forms from submitting state-changing requests. A future frontend must send cookies with credentials enabled and add the custom header to each POST/PATCH request.
+Missing or untrusted origins, unsupported content types and absent custom headers are rejected. These requirements prevent ordinary cross-origin HTML forms from submitting state-changing requests. The current Axios client sends cookies with credentials enabled and adds the custom header to POST, PATCH and DELETE requests.
 
 Production authentication requires HTTPS and a same-site frontend/backend deployment. Do not weaken Secure cookies to support cross-site S3 static website hosting; use an appropriate same-site HTTPS architecture instead.
 
@@ -341,4 +351,4 @@ These commands create and delete only the post whose ID is returned in `$draft`.
 
 ## Limitations
 
-Authentication is implemented in this backend, but the existing frontend still uses its Phase 6 demo authentication and is intentionally not connected yet. There is no password reset, email verification, password change, refresh-token flow or immediate JWT revocation. Rate limits are in-memory per backend process. Automated auth tests use an in-memory repository and do not verify real MySQL connectivity; only manual testing with the locally configured `.env` exercises the real database.
+The frontend now uses the backend authentication and posts API for sign-in, profile, drafts and published posts. Story image uploads and S3 delivery are not implemented; posts use local bundled cover placeholders when `imageKey` is null. There is no password reset, email verification, password change, refresh-token flow or immediate JWT revocation. Rate limits are in-memory per backend process. Automated tests use in-memory repositories and do not modify real MySQL data; the seed command is a separate manual operation.

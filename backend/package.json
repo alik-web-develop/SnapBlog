@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "seed:demo": "node src/scripts/seedDemoPosts.js"
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",

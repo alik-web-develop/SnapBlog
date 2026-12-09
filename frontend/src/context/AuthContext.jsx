@@ -1,50 +1,71 @@
-import { useState } from 'react'
-import { demoProfile, createDemoSession } from '../services/authService.js'
+import { useEffect, useState } from 'react'
 import {
-  clearDemoSession,
-  loadDemoProfile,
-  loadDemoSession,
-  saveDemoProfile,
-  saveDemoSession,
-} from '../services/authStorage.js'
+  fetchCurrentUser,
+  loginAccount,
+  logoutAccount,
+  registerAccount,
+  saveUserProfile,
+} from '../services/authService.js'
 import { AuthContext } from './authContext.js'
 
 export function AuthProvider({ children }) {
-  const [profile, setProfile] = useState(() => loadDemoProfile() || demoProfile)
-  const [session, setSession] = useState(() => loadDemoSession())
-  const isInitializing = false
+  const [user, setUser] = useState(null)
+  const [isInitializing, setIsInitializing] = useState(true)
+  const [authError, setAuthError] = useState('')
 
-  const signInDemo = () => {
-    const nextProfile = loadDemoProfile() || demoProfile
-    const nextSession = createDemoSession(nextProfile)
-    setProfile(nextProfile)
-    setSession(nextSession)
-    saveDemoProfile(nextProfile)
-    saveDemoSession(nextSession)
-  }
+  useEffect(() => {
+    let isMounted = true
 
-  const signOut = () => {
-    setSession(null)
-    clearDemoSession()
-  }
+    fetchCurrentUser()
+      .then((currentUser) => {
+        if (isMounted) setUser(currentUser)
+      })
+      .catch((error) => {
+        if (isMounted && error.response?.status !== 401) {
+          setAuthError('Could not reach the SnapBlog API. Authentication will be unavailable until the backend is running.')
+        }
+      })
+      .finally(() => {
+        if (isMounted) setIsInitializing(false)
+      })
 
-  const updateProfile = (values) => {
-    const nextProfile = {
-      ...profile,
-      displayName: values.displayName.trim(),
-      username: values.username.trim(),
-      bio: values.bio.trim(),
+    return () => {
+      isMounted = false
     }
+  }, [])
 
-    setProfile(nextProfile)
-    saveDemoProfile(nextProfile)
+  const signIn = async (credentials) => {
+    const authenticatedUser = await loginAccount(credentials)
+    setUser(authenticatedUser)
+    setAuthError('')
+    return authenticatedUser
+  }
+
+  const register = async (account) => {
+    const createdUser = await registerAccount(account)
+    setUser(createdUser)
+    setAuthError('')
+    return createdUser
+  }
+
+  const signOut = async () => {
+    await logoutAccount()
+    setUser(null)
+  }
+
+  const updateProfile = async (profile) => {
+    const updatedUser = await saveUserProfile(profile)
+    setUser(updatedUser)
+    return updatedUser
   }
 
   const value = {
-    user: session ? profile : null,
-    isAuthenticated: Boolean(session),
+    user,
+    isAuthenticated: Boolean(user),
     isInitializing,
-    signInDemo,
+    authError,
+    signIn,
+    register,
     signOut,
     updateProfile,
   }

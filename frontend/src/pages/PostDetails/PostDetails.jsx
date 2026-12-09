@@ -4,7 +4,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import PostCard from '../../components/PostCard/PostCard.jsx'
 import { usePosts } from '../../context/usePosts.js'
 import { useAuth } from '../../context/useAuth.js'
-import { getImageBlob, createImageObjectUrl, revokeImageObjectUrl } from '../../services/imageStorage.js'
 import './PostDetails.scss'
 
 function formatDate(date) {
@@ -15,54 +14,65 @@ function formatDate(date) {
   }).format(new Date(date))
 }
 
-function handleImageError(event) {
-  event.currentTarget.src = '/covers/quiet-tools.svg'
-  event.currentTarget.onerror = null
-}
-
 function PostDetails() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { posts, localPosts, findPost, deletePost } = usePosts()
+  const { fetchPost, fetchPosts, deletePost } = usePosts()
   const { user } = useAuth()
   const [shareStatus, setShareStatus] = useState('')
+  const [articleResult, setArticleResult] = useState({ id: null, post: null, error: '' })
+  const [relatedPosts, setRelatedPosts] = useState([])
+  const [actionError, setActionError] = useState('')
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' })
   }, [id])
 
-  const post = findPost(id)
-  const [coverUrl, setCoverUrl] = useState(
-    post?.coverImage?.startsWith('idb://') ? '/covers/quiet-tools.svg' : (post?.coverImage || '')
-  )
+  const post = articleResult.id === id ? articleResult.post : null
+  const isLoading = articleResult.id !== id
 
   useEffect(() => {
-    let isMounted = true
-    let objectUrl = ''
+    const controller = new AbortController()
+    let isCurrent = true
 
-    const resolveCover = async () => {
-      if (!post?.coverImage?.startsWith('idb://')) {
-        setCoverUrl(post?.coverImage?.startsWith('idb://') ? '/covers/quiet-tools.svg' : (post?.coverImage || '/covers/quiet-tools.svg'))
-        return
-      }
+    fetchPost(id, { signal: controller.signal })
+      .then(async (article) => {
+        if (!isCurrent) return
+        setArticleResult({ id, post: article, error: '' })
+        setRelatedPosts([])
 
-      try {
-        const blob = await getImageBlob(post.coverImage)
-        if (!isMounted) return
-        objectUrl = blob ? createImageObjectUrl(blob) : ''
-        setCoverUrl(objectUrl || '/covers/quiet-tools.svg')
-      } catch {
-        setCoverUrl('/covers/quiet-tools.svg')
-      }
-    }
-
-    resolveCover()
+        try {
+          const [sameCategory, latest] = await Promise.all([
+            fetchPosts({ page: 1, limit: 3, category: article.category }, { signal: controller.signal }),
+            fetchPosts({ page: 1, limit: 6 }, { signal: controller.signal }),
+          ])
+          if (!isCurrent) return
+          const candidates = [...sameCategory.posts, ...latest.posts]
+          const unique = candidates.filter((candidate, index) =>
+            candidate.id !== article.id && candidates.findIndex((item) => item.id === candidate.id) === index
+          )
+          setRelatedPosts(unique.slice(0, 3))
+        } catch {
+          if (isCurrent) setRelatedPosts([])
+        }
+      })
+      .catch((requestError) => {
+        if (isCurrent && requestError.code !== 'ERR_CANCELED') {
+          setArticleResult({
+            id,
+            post: null,
+            error: requestError.response?.status === 404
+              ? 'not-found'
+              : 'Article could not be loaded. Check that the backend is running.',
+          })
+        }
+      })
 
     return () => {
-      isMounted = false
-      if (objectUrl) revokeImageObjectUrl(objectUrl)
+      isCurrent = false
+      controller.abort()
     }
-  }, [post])
+  }, [fetchPost, fetchPosts, id])
 
   const copyArticleLink = async () => {
     const articleUrl = window.location.href
@@ -81,12 +91,16 @@ function PostDetails() {
     window.setTimeout(() => setShareStatus(''), 2400)
   }
 
+  if (isLoading) {
+    return <div className="post-not-found" role="status">Loading story...</div>
+  }
+
   if (!post) {
     return (
       <section className="post-not-found">
         <p className="post-not-found__label">Article unavailable</p>
-        <h1>Story not found</h1>
-        <p>The requested story does not exist or may have moved.</p>
+        <h1>{articleResult.error === 'not-found' ? 'Story not found' : 'Story unavailable'}</h1>
+        <p>{articleResult.error === 'not-found' ? 'The requested story does not exist or may have moved.' : articleResult.error}</p>
         <Link className="post-not-found__back" to="/">
           <ArrowLeft size={18} strokeWidth={1.8} aria-hidden="true" />
           Back to stories
@@ -95,14 +109,7 @@ function PostDetails() {
     )
   }
 
-  const sameCategory = posts.filter((item) =>
-    item.id !== post.id && item.category === post.category
-  )
-  const otherCategory = posts.filter((item) =>
-    item.id !== post.id && item.category !== post.category
-  )
-  const relatedPosts = [...sameCategory, ...otherCategory].slice(0, 3)
-  const authorInitials = post.author.name
+  const authorInitials = post.author.displayName
     .split(' ')
     .map((name) => name[0])
     .join('')
@@ -128,11 +135,11 @@ function PostDetails() {
             <span className="post-details__avatar" aria-hidden="true">
               {authorInitials}
             </span>
-            <span>{post.author.name}</span>
+            <span>{post.author.displayName}</span>
           </div>
           <span>{formatDate(post.createdAt)}</span>
           <span>{post.readingTime}</span>
-          {user && localPosts.some((item) => item.id === post.id && item.ownerId === user.id) && (
+          {user && post.author.id === user.id && (
             <div className="post-details__local-actions">
               <Link to={`/post/${post.id}/edit`}>
                 <Pencil size={16} strokeWidth={1.8} aria-hidden="true" />
@@ -141,9 +148,13 @@ function PostDetails() {
               <button
                 type="button"
                 onClick={async () => {
-                  if (!window.confirm('Delete this local story?')) return
-                  const deleted = await deletePost(post.id)
-                  if (deleted) navigate('/')
+                  if (!window.confirm('Delete this story?')) return
+                  try {
+                    await deletePost(post.id)
+                    navigate('/')
+                  } catch {
+                    setActionError('The story could not be deleted. Please try again.')
+                  }
                 }}
               >
                 <Trash2 size={16} strokeWidth={1.8} aria-hidden="true" />
@@ -163,13 +174,15 @@ function PostDetails() {
         </div>
       </header>
 
+      {actionError && <p className="post-not-found__label" role="alert">{actionError}</p>}
+
       <div className="post-details__cover">
         <img
-          src={coverUrl || post.coverImage}
+          src={post.coverImage}
           alt={`Editorial cover illustration for ${post.title}`}
           width="1200"
           height="675"
-          onError={handleImageError}
+          onError={(event) => { event.currentTarget.src = '/covers/quiet-tools.svg' }}
         />
       </div>
 

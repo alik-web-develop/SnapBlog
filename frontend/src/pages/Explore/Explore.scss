@@ -1,0 +1,100 @@
+@use '../../styles/variables' as *;
+
+.explore-page {
+  min-height: 55svh;
+}
+
+.explore-page__header {
+  padding: 8px 0 32px;
+  border-bottom: 1px solid $color-border;
+
+  h1 {
+    color: $color-text-primary;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: clamp(42px, 6vw, 64px);
+  }
+
+  p {
+    margin-top: $spacing-sm;
+    color: $color-text-secondary;
+  }
+}
+
+.explore-page__controls {
+  display: grid;
+  gap: $spacing-md;
+  margin: $spacing-lg 0;
+}
+
+.explore-page__search {
+  width: min(520px, 100%);
+  min-height: 46px;
+  padding: 0 $spacing-md;
+  border: 1px solid $color-border;
+  border-radius: $radius-sm;
+  color: $color-text-primary;
+  background: $color-surface;
+}
+
+.explore-page__search-label {
+  color: $color-text-primary;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.explore-page__search:focus {
+  border-color: $color-accent;
+}
+
+.explore-page__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: $spacing-xl 20px;
+}
+
+.explore-page__state {
+  padding: 56px $spacing-md;
+  color: $color-text-secondary;
+  text-align: center;
+  border-top: 1px solid $color-border;
+  border-bottom: 1px solid $color-border;
+}
+
+.explore-page__state h2 {
+  color: $color-text-primary;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+
+.explore-page__state p { margin-top: $spacing-sm; }
+
+.explore-page__pagination {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: $spacing-md;
+  padding: $spacing-xl 0;
+  color: $color-text-secondary;
+}
+
+.explore-page__pagination button {
+  min-height: 40px;
+  padding: 0 $spacing-md;
+  border: 1px solid $color-border;
+  border-radius: $radius-sm;
+  color: $color-text-primary;
+  background: $color-surface;
+  cursor: pointer;
+}
+
+.explore-page__pagination button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 900px) {
+  .explore-page__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 600px) {
+  .explore-page__grid { grid-template-columns: 1fr; }
+}

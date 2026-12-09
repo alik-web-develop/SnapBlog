@@ -2,35 +2,45 @@ import { useState } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/useAuth.js'
+import { validateRegistrationInput } from '../../services/authService.js'
 import '../Login/Login.scss'
 
 function Register() {
-  const { isAuthenticated, signInDemo } = useAuth()
+  const { user, register } = useAuth()
   const navigate = useNavigate()
-  const [form, setForm] = useState({ username: '', email: '', password: '', confirmPassword: '' })
+  const [form, setForm] = useState({ username: '', displayName: '', email: '', password: '', confirmPassword: '' })
   const [visible, setVisible] = useState({ password: false, confirmPassword: false })
   const [errors, setErrors] = useState({})
   const [message, setMessage] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
-  if (isAuthenticated) return <Navigate to="/" replace />
+  if (user) return <Navigate to="/" replace />
 
   const updateField = (event) => {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }))
   }
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault()
-    const nextErrors = {}
-
-    if (!/^[-A-Za-z0-9_]{3,24}$/.test(form.username.trim())) nextErrors.username = 'Use 3–24 letters, numbers, underscores or hyphens.'
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) nextErrors.email = 'Enter a valid email address.'
-    if (form.password.length < 8) nextErrors.password = 'Password must contain at least 8 characters.'
-    if (form.confirmPassword !== form.password) nextErrors.confirmPassword = 'Passwords must match.'
-
+    const nextErrors = validateRegistrationInput(form)
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length) return
 
-    setMessage('This demo validated the form. Actual account creation requires the future backend.')
+    setIsSubmitting(true)
+    try {
+      await register({
+        username: form.username.trim(),
+        email: form.email.trim(),
+        password: form.password,
+        ...(form.displayName.trim() ? { displayName: form.displayName.trim() } : {}),
+      })
+      setMessage('Account created successfully.')
+      navigate('/', { replace: true })
+    } catch (error) {
+      const responseError = error.response?.data?.error
+      setErrors(responseError?.fields || { form: responseError?.message || 'Registration failed. Please try again.' })
+      setIsSubmitting(false)
+    }
   }
 
   return (
@@ -38,14 +48,19 @@ function Register() {
       <section className="auth-card">
         <Link className="auth-card__brand" to="/">SnapBlog</Link>
         <h1>Join SnapBlog</h1>
-        <p className="auth-card__description">Create a demonstration profile for the local publishing experience.</p>
-        <p className="auth-card__notice">No password or email is stored. Real account creation remains pending backend implementation.</p>
+        <p className="auth-card__description">Create an account to publish and manage your stories.</p>
 
         <form className="auth-card__form" onSubmit={submit} noValidate>
+          {errors.form && <p className="auth-card__error" role="alert">{errors.form}</p>}
           <div className="auth-card__field">
             <label htmlFor="register-username">Username</label>
             <input id="register-username" name="username" autoComplete="username" value={form.username} onChange={updateField} />
             {errors.username && <p className="auth-card__error">{errors.username}</p>}
+          </div>
+          <div className="auth-card__field">
+            <label htmlFor="register-display-name">Display name</label>
+            <input id="register-display-name" name="displayName" autoComplete="name" value={form.displayName} onChange={updateField} />
+            {errors.displayName && <p className="auth-card__error">{errors.displayName}</p>}
           </div>
           <div className="auth-card__field">
             <label htmlFor="register-email">Email</label>
@@ -66,8 +81,9 @@ function Register() {
           ))}
 
           {message && <p className="auth-card__notice">{message}</p>}
-          <button className="auth-card__submit" type="submit">Create account</button>
-          <button className="auth-card__demo" type="button" onClick={() => { signInDemo(); navigate('/'); }}>Continue with demo profile</button>
+          <button className="auth-card__submit" type="submit" disabled={isSubmitting}>
+            {isSubmitting ? 'Creating account...' : 'Create account'}
+          </button>
         </form>
 
         <p className="auth-card__footer">Already have an account? <Link to="/login">Sign in</Link></p>

@@ -48,3 +48,10 @@
 
   button { width: 100%; }
 }
+
+.header__user-menu-error {
+  padding: $spacing-xs $spacing-sm;
+  color: #D97777;
+  font-size: 12px;
+  line-height: 1.4;
+}

@@ -1,20 +1,40 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowRight, PenLine } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import FeaturedPost from '../../components/FeaturedPost/FeaturedPost.jsx'
 import PostCard from '../../components/PostCard/PostCard.jsx'
-import CategoryFilter from '../../components/CategoryFilter/CategoryFilter.jsx'
 import { usePosts } from '../../context/usePosts.js'
 import './Home.scss'
 
 function Home() {
-  const [selectedCategory, setSelectedCategory] = useState('All')
-  const { posts } = usePosts()
-  const featuredPost = posts.find((post) => post.featured)
-  const latestPosts = posts.filter((post) => !post.featured)
-  const filteredPosts = selectedCategory === 'All'
-    ? latestPosts
-    : latestPosts.filter((post) => post.category === selectedCategory)
+  const { fetchFeaturedPosts, fetchPosts } = usePosts()
+  const [featuredPosts, setFeaturedPosts] = useState([])
+  const [latestPosts, setLatestPosts] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    Promise.all([
+      fetchFeaturedPosts({ signal: controller.signal }),
+      fetchPosts({ page: 1, limit: 50 }, { signal: controller.signal }),
+    ])
+      .then(([featured, latest]) => {
+        setFeaturedPosts(featured)
+        const featuredIds = new Set(featured.map((post) => post.id))
+        const nonFeatured = latest.posts.filter((post) => !featuredIds.has(post.id))
+        setLatestPosts((nonFeatured.length >= 6 ? nonFeatured : latest.posts).slice(0, 6))
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Stories could not be loaded. Check that the backend is running.')
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [fetchFeaturedPosts, fetchPosts])
 
   return (
     <>
@@ -36,27 +56,27 @@ function Home() {
         </div>
       </section>
 
-      {featuredPost && <FeaturedPost post={featuredPost} />}
+      {featuredPosts.map((post) => <FeaturedPost key={post.id} post={post} />)}
 
       <section className="latest-stories" aria-labelledby="latest-stories-heading">
         <div className="latest-stories__header">
-          <h2 id="latest-stories-heading">Latest stories</h2>
-          <CategoryFilter
-            selectedCategory={selectedCategory}
-            onCategoryChange={setSelectedCategory}
-          />
+          <h2 id="latest-stories-heading">
+            {featuredPosts.length ? 'Latest stories' : 'Latest stories from SnapBlog'}
+          </h2>
         </div>
 
-        {filteredPosts.length > 0 ? (
+        {isLoading ? (
+          <div className="latest-stories__empty" role="status">Loading stories...</div>
+        ) : error ? (
+          <div className="latest-stories__empty" role="alert">{error}</div>
+        ) : latestPosts.length ? (
           <div className="latest-stories__grid">
-            {filteredPosts.map((post) => (
-              <PostCard key={post.id} post={post} />
-            ))}
+            {latestPosts.map((post) => <PostCard key={post.id} post={post} />)}
           </div>
         ) : (
           <div className="latest-stories__empty">
-            <h3>No stories in this category yet</h3>
-            <p>Choose another category to keep exploring.</p>
+            <h3>No published stories yet</h3>
+            <p>Check back soon for new perspectives.</p>
           </div>
         )}
       </section>

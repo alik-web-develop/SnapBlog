@@ -1,265 +1,259 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Eye, ImagePlus, Trash2, Upload } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowLeft, Eye, Upload } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { usePosts } from '../../context/usePosts.js'
-import {
-  clearCreationDraft,
-  loadCreationDraft,
-  saveCreationDraft,
-  calculateReadingTime,
-} from '../../services/postStorage.js'
-import {
-  createImageObjectUrl,
-  deleteImage,
-  getImageBlob,
-  revokeImageObjectUrl,
-  saveImage,
-} from '../../services/imageStorage.js'
+import { useAuth } from '../../context/useAuth.js'
+import { calculateReadingTime, loadCreationDraft } from '../../services/postStorage.js'
 import './StoryEditor.scss'
 
 const categories = ['Technology', 'Design', 'Lifestyle', 'Culture', 'Productivity']
-const emptyForm = { title: '', excerpt: '', category: '', content: '', coverImage: '' }
+const emptyForm = { title: '', excerpt: '', category: '', content: '', imageKey: null }
+const coversByCategory = {
+  Technology: '/covers/quiet-tools.svg',
+  Design: '/covers/slower-reading.svg',
+  Lifestyle: '/covers/first-light.svg',
+  Culture: '/covers/small-galleries.svg',
+  Productivity: '/covers/weekly-energy.svg',
+}
 
-function getInitials(name) {
-  return name.split(' ').map((part) => part[0]).join('').slice(0, 2)
+function getApiError(error) {
+  return error.response?.data?.error
 }
 
 function StoryEditor({ mode = 'create', post = null }) {
   const navigate = useNavigate()
-  const { createPost, updatePost } = usePosts()
-  const [form, setForm] = useState(() => {
-    if (mode === 'edit' && post) {
-      return {
-        title: post.title,
-        excerpt: post.excerpt,
-        category: post.category,
-        content: post.content,
-        coverImage: post.coverImage?.startsWith('idb://') ? post.coverImage : '',
-      }
-    }
-
-    const draft = loadCreationDraft()
-    return draft ? { ...emptyForm, ...draft } : emptyForm
-  })
+  const { user } = useAuth()
+  const { fetchMyPosts, fetchPost, createPost, updatePost, deletePost } = usePosts()
+  const [form, setForm] = useState(() => post ? {
+    title: post.title,
+    excerpt: post.excerpt,
+    category: post.category,
+    content: post.content,
+    imageKey: post.imageKey || null,
+  } : emptyForm)
   const [errors, setErrors] = useState({})
-  const [draftStatus, setDraftStatus] = useState(mode === 'create' && loadCreationDraft() ? 'Draft restored' : '')
-  const [imageStatus, setImageStatus] = useState('')
-  const [previewUrl, setPreviewUrl] = useState('')
+  const [draftStatus, setDraftStatus] = useState('')
   const [isPreview, setIsPreview] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const objectUrlRef = useRef('')
-  const initialFormRef = useRef(JSON.stringify(form))
+  const [isReady, setIsReady] = useState(mode !== 'create')
+  const [savedDraft, setSavedDraft] = useState(post?.status === 'draft' ? post : null)
+  const postIdRef = useRef(post?.id || null)
+  const formRef = useRef(form)
+  const savePromiseRef = useRef(null)
+  const autosaveTimerRef = useRef(null)
+  const saveVersionRef = useRef(0)
+  const savedVersionRef = useRef(0)
+  const [saveVersion, setSaveVersion] = useState(0)
 
   useEffect(() => {
-    let isMounted = true
+    if (mode !== 'create') return undefined
+    let isCurrent = true
+    const controller = new AbortController()
 
-    const restoreImage = async () => {
-      if (!form.coverImage?.startsWith('idb://')) {
-        setPreviewUrl('')
-        return
-      }
+    fetchMyPosts({ page: 1, limit: 50, status: 'draft' }, { signal: controller.signal })
+      .then(async ({ posts }) => {
+        if (!isCurrent) return
+        if (posts.length === 0) {
+          const legacyDraft = loadCreationDraft()
+          if (legacyDraft) {
+            const restoredForm = {
+              title: typeof legacyDraft.title === 'string' ? legacyDraft.title : '',
+              excerpt: typeof legacyDraft.excerpt === 'string' ? legacyDraft.excerpt : '',
+              category: typeof legacyDraft.category === 'string' ? legacyDraft.category : '',
+              content: typeof legacyDraft.content === 'string' ? legacyDraft.content : '',
+              imageKey: null,
+            }
+            formRef.current = restoredForm
+            setForm(restoredForm)
+            saveVersionRef.current = 1
+            setSaveVersion(1)
+            setDraftStatus('A browser-saved draft was restored and will be copied to your account.')
+          }
+          return
+        }
+        const draft = await fetchPost(posts[0].id, { signal: controller.signal })
+        if (!isCurrent) return
 
-      try {
-        const blob = await getImageBlob(form.coverImage)
-        if (!isMounted) return
-
-        if (objectUrlRef.current) revokeImageObjectUrl(objectUrlRef.current)
-        objectUrlRef.current = blob ? createImageObjectUrl(blob) : ''
-        setPreviewUrl(objectUrlRef.current)
-      } catch {
-        setImageStatus('The saved cover image could not be restored.')
-      }
-    }
-
-    restoreImage()
+        postIdRef.current = draft.id
+        setSavedDraft(draft)
+        const restoredForm = {
+          title: draft.title,
+          excerpt: draft.excerpt,
+          category: draft.category,
+          content: draft.content,
+          imageKey: draft.imageKey || null,
+        }
+        formRef.current = restoredForm
+        setForm(restoredForm)
+        setDraftStatus('Draft restored from your account.')
+      })
+      .catch((error) => {
+        if (isCurrent && error.code !== 'ERR_CANCELED') {
+          setDraftStatus('Saved drafts could not be loaded. You can still start a new story.')
+        }
+      })
+      .finally(() => {
+        if (isCurrent) setIsReady(true)
+      })
 
     return () => {
-      isMounted = false
+      isCurrent = false
+      controller.abort()
     }
-  }, [form.coverImage])
+  }, [fetchMyPosts, fetchPost, mode])
 
-  useEffect(() => () => {
-    if (objectUrlRef.current) revokeImageObjectUrl(objectUrlRef.current)
-  }, [])
+  const saveDraftValues = useCallback((values, version = saveVersionRef.current) => {
+    if (!values.category) {
+      setDraftStatus('Choose a category to save a draft.')
+      return Promise.resolve(null)
+    }
+
+    if (savePromiseRef.current) return savePromiseRef.current
+    setDraftStatus('Saving draft...')
+
+    const savePromise = (async () => {
+      try {
+        const payload = { ...values, status: 'draft' }
+        const draft = postIdRef.current
+          ? await updatePost(postIdRef.current, payload)
+          : await createPost(payload)
+
+        postIdRef.current = draft.id
+        setSavedDraft(draft)
+        savedVersionRef.current = version
+        setDraftStatus('Draft saved to your account.')
+        return draft
+      } catch (error) {
+        const apiError = getApiError(error)
+        setDraftStatus(apiError?.message || 'Draft could not be saved. Check your connection.')
+        return null
+      } finally {
+        savePromiseRef.current = null
+        if (savedVersionRef.current < saveVersionRef.current) {
+          setSaveVersion((current) => current + 1)
+        }
+      }
+    })()
+
+    savePromiseRef.current = savePromise
+    return savePromise
+  }, [createPost, updatePost])
 
   useEffect(() => {
-    if (mode !== 'create') return undefined
+    if (!isReady || isSubmitting || mode !== 'create' || saveVersionRef.current === savedVersionRef.current) return undefined
 
-    const timeoutId = window.setTimeout(() => {
-      if (JSON.stringify(form) === initialFormRef.current) return
-
-      try {
-        saveCreationDraft(form)
-        setDraftStatus('Draft saved')
-      } catch {
-        setDraftStatus('Draft could not be saved')
-      }
+    autosaveTimerRef.current = window.setTimeout(() => {
+      saveDraftValues(formRef.current, saveVersionRef.current)
     }, 800)
 
-    return () => window.clearTimeout(timeoutId)
-  }, [form, mode])
-
-  useEffect(() => {
-    if (mode !== 'create') return undefined
-
-    const handleBeforeUnload = (event) => {
-      if (JSON.stringify(form) === initialFormRef.current) return undefined
-      event.preventDefault()
-      event.returnValue = ''
-      return ''
-    }
-
-    window.addEventListener('beforeunload', handleBeforeUnload)
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
-  }, [form, mode])
+    return () => window.clearTimeout(autosaveTimerRef.current)
+  }, [form, isReady, isSubmitting, mode, saveDraftValues, saveVersion])
 
   const updateField = (event) => {
     const { name, value } = event.target
-    setForm((current) => ({ ...current, [name]: value }))
+    const nextForm = { ...formRef.current, [name]: value }
+    formRef.current = nextForm
+    saveVersionRef.current += 1
+    setForm(nextForm)
     setErrors((current) => ({ ...current, [name]: '' }))
     if (mode === 'create') setDraftStatus('Unsaved changes')
   }
 
-  const validate = () => {
+  const validate = (status) => {
     const nextErrors = {}
     const title = form.title.trim()
     const excerpt = form.excerpt.trim()
     const content = form.content.trim()
 
-    if (!title) nextErrors.title = 'Title is required.'
-    else if (title.length < 5 || title.length > 120) nextErrors.title = 'Use 5 to 120 characters.'
-
-    if (!excerpt) nextErrors.excerpt = 'Excerpt is required.'
-    else if (excerpt.length < 10 || excerpt.length > 250) nextErrors.excerpt = 'Use 10 to 250 characters.'
-
     if (!form.category) nextErrors.category = 'Choose a category.'
-    if (content.length < 50) nextErrors.content = 'Article content must contain at least 50 characters.'
+    if (status === 'published') {
+      if (title.length < 5 || title.length > 120) nextErrors.title = 'Published titles must contain 5–120 characters.'
+      if (excerpt.length < 10 || excerpt.length > 250) nextErrors.excerpt = 'Published excerpts must contain 10–250 characters.'
+      if (content.length < 50 || new TextEncoder().encode(content).length > 90000) {
+        nextErrors.content = 'Published content must contain 50 characters and fit within 90 KB.'
+      }
+    } else {
+      if (title.length > 120) nextErrors.title = 'Title must contain 120 characters or fewer.'
+      if (excerpt.length > 250) nextErrors.excerpt = 'Excerpt must contain 250 characters or fewer.'
+      if (new TextEncoder().encode(content).length > 90000) nextErrors.content = 'Content must fit within 90 KB.'
+    }
 
     setErrors(nextErrors)
     return Object.keys(nextErrors).length === 0
   }
 
-  const handleImage = async (event) => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (!file) return
-
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setImageStatus('Choose a JPEG, PNG or WebP image.')
-      return
-    }
-
-    if (file.size > 5 * 1024 * 1024) {
-      setImageStatus('Cover images must be 5 MB or smaller.')
-      return
-    }
-
-    const decoder = new Image()
-    const temporaryUrl = createImageObjectUrl(file)
-
-    decoder.onload = async () => {
-      revokeImageObjectUrl(temporaryUrl)
-      const imageId = `idb://covers/${crypto.randomUUID()}`
-
-      try {
-        await saveImage(imageId, file)
-        const previousImage = form.coverImage
-
-        if (objectUrlRef.current) revokeImageObjectUrl(objectUrlRef.current)
-        objectUrlRef.current = createImageObjectUrl(file)
-        setPreviewUrl(objectUrlRef.current)
-        setForm((current) => ({ ...current, coverImage: imageId }))
-        setImageStatus('Cover image ready.')
-
-        if (previousImage?.startsWith('idb://') && previousImage !== imageId) {
-          await deleteImage(previousImage)
-        }
-      } catch {
-        setImageStatus('The cover image could not be saved in this browser.')
-      }
-    }
-
-    decoder.onerror = () => {
-      revokeImageObjectUrl(temporaryUrl)
-      setImageStatus('The selected image could not be decoded.')
-    }
-
-    decoder.src = temporaryUrl
+  const saveDraft = async () => {
+    if (!validate('draft')) return
+    window.clearTimeout(autosaveTimerRef.current)
+    if (savePromiseRef.current) await savePromiseRef.current
+    const draft = await saveDraftValues(formRef.current, saveVersionRef.current)
+    if (draft) navigate(`/post/${draft.id}/edit`, { replace: true })
   }
 
-  const removeImage = async () => {
-    const previousImage = form.coverImage
-
-    if (objectUrlRef.current) {
-      revokeImageObjectUrl(objectUrlRef.current)
-      objectUrlRef.current = ''
-    }
-
-    setPreviewUrl('')
-    setForm((current) => ({ ...current, coverImage: '' }))
-    setImageStatus('Cover image removed.')
-
-    if (previousImage?.startsWith('idb://')) {
-      try {
-        await deleteImage(previousImage)
-      } catch {
-        setImageStatus('The cover image could not be removed from browser storage.')
-      }
-    }
-  }
-
-  const saveDraft = () => {
-    try {
-      saveCreationDraft(form)
-      initialFormRef.current = JSON.stringify(form)
-      setDraftStatus('Draft saved')
-    } catch {
-      setDraftStatus('Draft could not be saved')
-    }
-  }
-
-  const discardDraft = () => {
-    if (!window.confirm('Discard this draft?')) return
+  const discardDraft = async () => {
+    if (!postIdRef.current || !window.confirm('Discard this saved draft?')) return
 
     try {
-      clearCreationDraft()
+      window.clearTimeout(autosaveTimerRef.current)
+      if (savePromiseRef.current) await savePromiseRef.current
+      await deletePost(postIdRef.current)
+      postIdRef.current = null
+      setSavedDraft(null)
+      formRef.current = emptyForm
       setForm(emptyForm)
-      setErrors({})
-      setDraftStatus('Draft discarded')
-      initialFormRef.current = JSON.stringify(emptyForm)
-
-      if (form.coverImage?.startsWith('idb://')) {
-        deleteImage(form.coverImage).catch(() => {})
-      }
+      saveVersionRef.current = 0
+      savedVersionRef.current = 0
+      setDraftStatus('Draft discarded.')
+      if (mode === 'edit') navigate('/profile')
     } catch {
-      setDraftStatus('Draft could not be discarded')
+      setDraftStatus('Draft could not be discarded. Please try again.')
     }
   }
 
-  const submitStory = async (event) => {
-    event.preventDefault()
-    if (isSubmitting || !validate()) return
-
+  const publishStory = async (event) => {
+    event?.preventDefault()
+    if (isSubmitting || !validate('published')) return
     setIsSubmitting(true)
 
     try {
-      if (mode === 'edit') {
-        const updatedPost = updatePost(post.id, form)
-        if (!updatedPost) throw new Error('Story not found')
-        navigate(`/post/${updatedPost.id}`)
-      } else {
-        const createdPost = createPost(form)
-        clearCreationDraft()
-        initialFormRef.current = JSON.stringify(emptyForm)
-        navigate(`/post/${createdPost.id}`)
-      }
-    } catch {
-      setErrors({ form: 'The story could not be saved. Please try again.' })
+      window.clearTimeout(autosaveTimerRef.current)
+      if (savePromiseRef.current) await savePromiseRef.current
+      const payload = { ...form, status: 'published' }
+      const publishedPost = postIdRef.current
+        ? await updatePost(postIdRef.current, payload)
+        : await createPost(payload)
+      navigate(`/post/${publishedPost.id}`)
+    } catch (error) {
+      const apiError = getApiError(error)
+      setErrors(apiError?.fields || { form: apiError?.message || 'The story could not be published.' })
+      setIsSubmitting(false)
+    }
+  }
+
+  const saveChanges = async (event) => {
+    event.preventDefault()
+    if (isSubmitting || !validate(post?.status === 'published' ? 'published' : 'draft')) return
+    setIsSubmitting(true)
+
+    try {
+      const updatedPost = await updatePost(post.id, {
+        ...form,
+        status: post.status,
+      })
+      navigate(`/post/${updatedPost.id}`)
+    } catch (error) {
+      const apiError = getApiError(error)
+      setErrors(apiError?.fields || { form: apiError?.message || 'The story could not be saved.' })
       setIsSubmitting(false)
     }
   }
 
   const wordCount = form.content.trim() ? form.content.trim().split(/\s+/).length : 0
+  const coverImage = post?.coverImage || coversByCategory[form.category] || '/covers/quiet-tools.svg'
+
+  if (!isReady) {
+    return <div className="story-editor__loading" role="status">Loading your drafts...</div>
+  }
 
   if (isPreview) {
     return (
@@ -273,18 +267,11 @@ function StoryEditor({ mode = 'create', post = null }) {
           <h1>{form.title || 'Untitled story'}</h1>
           <p className="story-preview__excerpt">{form.excerpt || 'Add an excerpt in the editor.'}</p>
           <div className="story-preview__meta">
-            <span>{getInitials('Demo Author')} · Demo Author</span>
+            <span>{user?.displayName || 'SnapBlog Author'}</span>
             <span>{calculateReadingTime(form.content)}</span>
           </div>
         </header>
-        {(previewUrl || form.coverImage) && (
-          <img
-            className="story-preview__cover"
-            src={previewUrl || form.coverImage}
-            alt="Selected story cover"
-            onError={(event) => { event.currentTarget.src = '/covers/quiet-tools.svg' }}
-          />
-        )}
+        <img className="story-preview__cover" src={coverImage} alt={`Cover illustration for ${form.title || 'your story'}`} />
         <div className="story-preview__body">
           {(form.content || 'Your article content will appear here.').split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => (
             <p key={`preview-paragraph-${index}`}>{paragraph}</p>
@@ -307,34 +294,15 @@ function StoryEditor({ mode = 'create', post = null }) {
         <span>Shape an idea into a clear, thoughtful article.</span>
       </header>
 
-      <form className="story-editor__form" onSubmit={submitStory} noValidate>
+      <form className="story-editor__form" onSubmit={mode === 'edit' ? saveChanges : publishStory} noValidate>
         {errors.form && <p className="story-editor__form-error" role="alert">{errors.form}</p>}
 
         <div className="story-editor__cover">
           <label>Cover image</label>
-          {previewUrl ? (
-            <div className="story-editor__cover-preview">
-              <img src={previewUrl} alt="Selected cover preview" />
-              <button type="button" onClick={removeImage}>
-                <Trash2 size={16} aria-hidden="true" />
-                Remove
-              </button>
-            </div>
-          ) : (
-            <label className="story-editor__upload" htmlFor="cover-image">
-              <ImagePlus size={24} aria-hidden="true" />
-              <span>Choose a cover image</span>
-              <small>JPEG, PNG or WebP, up to 5 MB</small>
-            </label>
-          )}
-          <input
-            id="cover-image"
-            className="story-editor__file"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={handleImage}
-          />
-          {imageStatus && <p className="story-editor__field-status" role="status">{imageStatus}</p>}
+          <div className="story-editor__cover-preview">
+            <img src={coverImage} alt={`Cover illustration for ${form.title || 'your story'}`} />
+          </div>
+          <p className="story-editor__field-status">Image uploads are not available yet. A local editorial cover will be used.</p>
         </div>
 
         <div className="story-editor__field">
@@ -367,24 +335,35 @@ function StoryEditor({ mode = 'create', post = null }) {
           {errors.content && <p id="content-error" className="story-editor__error">{errors.content}</p>}
         </div>
 
-        {mode === 'create' && (
-          <div className="story-editor__draft-status" role="status">{draftStatus}</div>
-        )}
+        {mode === 'create' && <div className="story-editor__draft-status" role="status">{draftStatus}</div>}
 
         <div className="story-editor__actions">
-          {mode === 'create' && (
+          {mode === 'create' ? (
             <>
-              <button type="button" className="story-editor__secondary" onClick={saveDraft}>Save draft</button>
-              <button type="button" className="story-editor__secondary" onClick={discardDraft}>Discard draft</button>
+              <button type="button" className="story-editor__secondary" onClick={saveDraft} disabled={isSubmitting}>Save draft</button>
+              {savedDraft && <button type="button" className="story-editor__secondary" onClick={discardDraft}>Discard draft</button>}
+              <button type="button" className="story-editor__secondary" onClick={() => setIsPreview(true)}>
+                <Eye size={17} aria-hidden="true" /> Preview
+              </button>
+              <button type="submit" className="story-editor__publish" disabled={isSubmitting}>
+                <Upload size={17} aria-hidden="true" />
+                {isSubmitting ? 'Publishing...' : 'Publish story'}
+              </button>
+            </>
+          ) : (
+            <>
+              {post.status === 'draft' && <button type="button" className="story-editor__secondary" onClick={discardDraft}>Delete draft</button>}
+              <button type="button" className="story-editor__secondary" onClick={() => setIsPreview(true)}>
+                <Eye size={17} aria-hidden="true" /> Preview
+              </button>
+              {post.status === 'draft' && (
+                <button type="button" className="story-editor__secondary" onClick={publishStory} disabled={isSubmitting}>Publish story</button>
+              )}
+              <button type="submit" className="story-editor__publish" disabled={isSubmitting}>
+                {isSubmitting ? 'Saving...' : 'Save changes'}
+              </button>
             </>
           )}
-          <button type="button" className="story-editor__secondary" onClick={() => setIsPreview(true)}>
-            <Eye size={17} aria-hidden="true" /> Preview
-          </button>
-          <button type="submit" className="story-editor__publish" disabled={isSubmitting}>
-            <Upload size={17} aria-hidden="true" />
-            {isSubmitting ? 'Saving...' : mode === 'edit' ? 'Save changes' : 'Publish story'}
-          </button>
         </div>
       </form>
     </section>

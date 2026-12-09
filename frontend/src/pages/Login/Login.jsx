@@ -2,47 +2,52 @@ import { useEffect, useState } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/useAuth.js'
-import { validateDemoLogin } from '../../services/authService.js'
+import { validateLoginInput } from '../../services/authService.js'
 import './Login.scss'
 
 function Login() {
-  const { isAuthenticated, signInDemo } = useAuth()
+  const { user, signIn } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [form, setForm] = useState({ email: '', password: '' })
   const [visible, setVisible] = useState(false)
   const [errors, setErrors] = useState({})
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const updateField = (event) => {
     const { name, value } = event.target
     setForm((current) => ({ ...current, [name]: value }))
   }
 
-  const submitDemo = (event) => {
+  const submit = async (event) => {
     event.preventDefault()
-    const nextErrors = validateDemoLogin(form.email, form.password)
+    const nextErrors = validateLoginInput(form.email, form.password)
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length) return
 
-    signInDemo()
-  }
-
-  const tryDemo = () => {
-    signInDemo()
+    setIsSubmitting(true)
+    try {
+      await signIn(form)
+    } catch (error) {
+      setErrors({ form: error.response?.data?.error?.message || 'Sign in failed. Check your connection and credentials.' })
+      setIsSubmitting(false)
+    }
   }
 
   useEffect(() => {
-    if (!isAuthenticated) return
+    if (!user) return
 
     const requestedRoute = location.state?.from
       || window.sessionStorage.getItem('snapblog.requested-route')
-    const safeRoute = typeof requestedRoute === 'string' && requestedRoute.startsWith('/')
+    const safeRoute = typeof requestedRoute === 'string'
+      && requestedRoute.startsWith('/')
+      && !requestedRoute.startsWith('//')
       ? requestedRoute
       : '/'
 
     window.sessionStorage.removeItem('snapblog.requested-route')
     navigate(safeRoute, { replace: true })
-  }, [isAuthenticated, location.state, navigate])
+  }, [user, location.state, navigate])
 
   return (
     <main className="auth-page">
@@ -50,9 +55,9 @@ function Login() {
         <Link className="auth-card__brand" to="/">SnapBlog</Link>
         <h1>Welcome back</h1>
         <p className="auth-card__description">Sign in to continue to your SnapBlog workspace.</p>
-        <p className="auth-card__notice">Demonstration mode only. No real credentials are verified or stored. Passwords are never saved.</p>
 
-        <form className="auth-card__form" onSubmit={submitDemo} noValidate>
+        <form className="auth-card__form" onSubmit={submit} noValidate>
+          {errors.form && <p className="auth-card__error" role="alert">{errors.form}</p>}
           <div className="auth-card__field">
             <label htmlFor="login-email">Email</label>
             <input id="login-email" name="email" type="email" autoComplete="email" value={form.email} onChange={updateField} aria-invalid={Boolean(errors.email)} />
@@ -70,8 +75,9 @@ function Login() {
             {errors.password && <p className="auth-card__error">{errors.password}</p>}
           </div>
 
-          <button className="auth-card__submit" type="submit">Sign in</button>
-          <button className="auth-card__demo" type="button" onClick={tryDemo}>Try demo account</button>
+          <button className="auth-card__submit" type="submit" disabled={isSubmitting}>
+            {isSubmitting ? 'Signing in...' : 'Sign in'}
+          </button>
         </form>
 
         <p className="auth-card__footer">New to SnapBlog? <Link to="/register">Create an account</Link></p>

@@ -1,16 +1,27 @@
-# React + Vite
+# SnapBlog Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+SnapBlog is a React, Vite and SCSS editorial blogging application. It uses the Express API for authentication and post data.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```powershell
+npm install
+npm run dev
+```
 
-## React Compiler
+The development server runs on port `5173`. Copy `.env.example` to `.env.local` only if you need to change the API URL. The default is `http://localhost:5000/api`.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Backend connection
 
-## Expanding the ESLint configuration
+The browser sends cookies with requests to the backend and includes `X-SnapBlog-Request: 1` on state-changing requests. Keep the frontend and backend on `localhost` during development so the configured CORS origin and cookie behavior remain consistent.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+The frontend does not store JWTs. Its session is restored by calling `GET /auth/me`.
+
+## Validation
+
+```powershell
+npm run lint
+npm run build
+```
+
+Story cover uploads are not connected to the backend yet; articles without an image use bundled local editorial covers.
