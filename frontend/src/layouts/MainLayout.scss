@@ -1,0 +1,22 @@
+@use '../styles/variables' as *;
+
+.main-layout {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  background: $color-background;
+}
+
+.main-layout__content {
+  flex: 1;
+  width: min(1280px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: 64px 0;
+}
+
+@media (max-width: 760px) {
+  .main-layout__content {
+    width: calc(100% - 32px);
+    padding: 40px 0;
+  }
+}

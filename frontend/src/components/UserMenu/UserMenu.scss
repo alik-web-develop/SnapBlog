@@ -1,0 +1,50 @@
+@use '../../styles/variables' as *;
+
+.header__user-wrap { position: relative; }
+
+.header__avatar-button {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border: 1px solid $color-border;
+  border-radius: 50%;
+  color: $color-text-primary;
+  background: $color-elevated;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.header__user-menu {
+  position: absolute;
+  top: 48px;
+  right: 0;
+  width: 190px;
+  display: grid;
+  gap: 2px;
+  padding: $spacing-sm;
+  border: 1px solid $color-border;
+  border-radius: $radius-sm;
+  background: $color-surface;
+
+  a,
+  button {
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    gap: $spacing-sm;
+    padding: 0 $spacing-sm;
+    border: 0;
+    border-radius: $radius-sm;
+    color: $color-text-secondary;
+    background: transparent;
+    font-size: 13px;
+    text-decoration: none;
+    cursor: pointer;
+
+    &:hover { color: $color-text-primary; background: $color-elevated; }
+  }
+
+  button { width: 100%; }
+}

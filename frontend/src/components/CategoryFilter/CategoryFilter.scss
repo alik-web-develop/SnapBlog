@@ -1,0 +1,35 @@
+@use '../../styles/variables' as *;
+
+.category-filter {
+  max-width: 100%;
+  display: flex;
+  gap: $spacing-xs;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: $color-border transparent;
+}
+
+.category-filter__button {
+  min-height: 38px;
+  flex: 0 0 auto;
+  padding: 0 $spacing-md;
+  border: 1px solid $color-border;
+  border-radius: $radius-sm;
+  color: $color-text-secondary;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
+
+  &:hover {
+    color: $color-text-primary;
+    border-color: $color-text-secondary;
+  }
+
+  &.active {
+    color: $color-background;
+    border-color: $color-text-primary;
+    background: $color-text-primary;
+  }
+}

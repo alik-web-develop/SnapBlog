@@ -1,0 +1,125 @@
+@use '../../styles/variables' as *;
+
+.auth-page {
+  min-height: calc(100svh - 168px);
+  display: grid;
+  place-items: center;
+  padding: $spacing-xl 0;
+}
+
+.auth-card {
+  width: min(440px, 100%);
+}
+
+.auth-card__brand {
+  display: inline-block;
+  margin-bottom: $spacing-xl;
+  color: $color-text-primary;
+  font-size: 18px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.auth-card h1 {
+  color: $color-text-primary;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 44px;
+}
+
+.auth-card__description {
+  margin-top: $spacing-sm;
+  color: $color-text-secondary;
+  line-height: 1.55;
+}
+
+.auth-card__notice {
+  margin: $spacing-lg 0;
+  padding: $spacing-md;
+  border-left: 2px solid $color-accent;
+  color: $color-text-secondary;
+  background: $color-surface;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.auth-card__form {
+  display: grid;
+  gap: $spacing-md;
+}
+
+.auth-card__field {
+  display: grid;
+  gap: $spacing-sm;
+
+  label {
+    color: $color-text-primary;
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  input {
+    width: 100%;
+    min-height: 48px;
+    padding: 0 $spacing-md;
+    border: 1px solid $color-border;
+    border-radius: $radius-sm;
+    color: $color-text-primary;
+    background: $color-surface;
+  }
+
+  input:focus { border-color: $color-accent; }
+}
+
+.auth-card__password {
+  position: relative;
+
+  input { padding-right: 48px; }
+
+  button {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    color: $color-text-secondary;
+    background: transparent;
+    cursor: pointer;
+  }
+}
+
+.auth-card__error {
+  color: #D97777;
+  font-size: 13px;
+}
+
+.auth-card__submit,
+.auth-card__demo {
+  min-height: 46px;
+  border-radius: $radius-sm;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-card__submit {
+  color: $color-background;
+  border: 1px solid $color-text-primary;
+  background: $color-text-primary;
+}
+
+.auth-card__demo {
+  color: $color-text-primary;
+  border: 1px solid $color-border;
+  background: $color-surface;
+}
+
+.auth-card__footer {
+  margin-top: $spacing-lg;
+  color: $color-text-secondary;
+  text-align: center;
+
+  a { color: $color-text-primary; font-weight: 700; }
+}

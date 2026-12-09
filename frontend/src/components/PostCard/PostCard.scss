@@ -1,0 +1,91 @@
+@use '../../styles/variables' as *;
+
+.post-card {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid $color-border;
+}
+
+.post-card__image-link {
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: $color-surface;
+}
+
+.post-card__image {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  transition: transform 220ms ease, opacity 220ms ease;
+}
+
+.post-card__image-link:hover .post-card__image {
+  transform: scale(1.02);
+}
+
+.post-card__content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: $spacing-md 0 $spacing-lg;
+}
+
+.post-card__category {
+  color: $color-accent;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.post-card__title-link {
+  color: inherit;
+  text-decoration: none;
+
+  h3 {
+    margin-top: $spacing-sm;
+    color: $color-text-primary;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 24px;
+    line-height: 1.18;
+    transition: color 160ms ease;
+  }
+
+  &:hover h3 {
+    color: $color-accent;
+  }
+}
+
+.post-card__excerpt {
+  margin-top: $spacing-sm;
+  color: $color-text-secondary;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.post-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-sm 12px;
+  margin-top: auto;
+  padding-top: $spacing-md;
+  color: $color-text-secondary;
+  font-size: 12px;
+}
+
+.post-card__author {
+  display: flex;
+  align-items: center;
+  gap: $spacing-sm;
+  color: $color-text-primary;
+  font-weight: 600;
+}
+
+.post-card__avatar {
+  width: 30px;
+  height: 30px;
+  font-size: 10px;
+}
