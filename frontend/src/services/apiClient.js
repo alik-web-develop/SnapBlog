@@ -1,7 +1,16 @@
 import axios from 'axios'
 
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim()
+const defaultApiUrl = import.meta.env.PROD ? '/api' : 'http://localhost:5000/api'
+const baseURL = configuredApiUrl || defaultApiUrl
+const localApiUrlPattern = /^https?:\/\/(localhost|127\.0\.0\.1)(?::|\/|$)/i
+
+if (import.meta.env.PROD && localApiUrlPattern.test(baseURL)) {
+  throw new Error('Production API configuration cannot point to localhost.')
+}
+
 const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
+  baseURL,
   withCredentials: true,
   headers: {
     Accept: 'application/json',

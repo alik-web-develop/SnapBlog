@@ -1,14 +1,9 @@
 import 'dotenv/config'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 import { closeDatabasePool, getDatabasePool } from '../config/database.js'
-import { hashPassword } from '../services/passwordService.js'
 import { readingTimeMinutes } from '../services/postService.js'
-
-const seedAuthor = {
-  username: 'snapblog_demo_author',
-  displayName: 'SnapBlog Demo Author',
-  email: 'demo.author@example.com',
-}
+import { createDemoSeedAuthor } from '../services/demoSeedService.js'
 
 const demoPosts = [
   {
@@ -100,6 +95,7 @@ const demoPosts = [
 async function runSeed() {
   let connection
   let lockAcquired = false
+  let transactionStarted = false
 
   try {
     const pool = getDatabasePool()
@@ -108,28 +104,17 @@ async function runSeed() {
     lockAcquired = lockRows[0]?.acquired === 1
     if (!lockAcquired) throw new Error('Could not acquire the demo seed lock.')
 
+    await connection.beginTransaction()
+    transactionStarted = true
     const [countRows] = await connection.execute('SELECT COUNT(*) AS total FROM posts')
     if (Number(countRows[0].total) > 0) {
+      await connection.rollback()
+      transactionStarted = false
       console.log('Demo seed skipped because posts already exist.')
       return
     }
 
-    await connection.beginTransaction()
-    const [existingUsers] = await connection.execute(
-      'SELECT id FROM users WHERE username = ? OR email = ? LIMIT 1',
-      [seedAuthor.username, seedAuthor.email],
-    )
-
-    let userId = existingUsers[0]?.id
-    if (!userId) {
-      const generatedPassword = randomBytes(48).toString('base64url')
-      const passwordHash = await hashPassword(generatedPassword)
-      userId = randomUUID()
-      await connection.execute(
-        'INSERT INTO users (id, username, display_name, email, password_hash) VALUES (?, ?, ?, ?, ?)',
-        [userId, seedAuthor.username, seedAuthor.displayName, seedAuthor.email, passwordHash],
-      )
-    }
+    const userId = await createDemoSeedAuthor(connection)
 
     for (const post of demoPosts) {
       await connection.execute(
@@ -150,9 +135,10 @@ async function runSeed() {
     }
 
     await connection.commit()
+    transactionStarted = false
     console.log(`Inserted ${demoPosts.length} published demo posts.`)
   } catch (error) {
-    if (connection) await connection.rollback().catch(() => {})
+    if (connection && transactionStarted) await connection.rollback().catch(() => {})
     console.error('Demo seed failed. Check database configuration, schema migration and database privileges.')
     process.exitCode = 1
   } finally {
@@ -164,4 +150,6 @@ async function runSeed() {
   }
 }
 
-runSeed()
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  runSeed()
+}

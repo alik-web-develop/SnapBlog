@@ -8,8 +8,12 @@ import './Profile.scss'
 function Profile() {
   const { user, updateProfile } = useAuth()
   const { fetchMyPosts, deletePost } = usePosts()
-  const [posts, setPosts] = useState([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [publishedResult, setPublishedResult] = useState({ posts: [], pagination: { total: 0, totalPages: 0 } })
+  const [draftResult, setDraftResult] = useState({ posts: [], pagination: { total: 0, totalPages: 0 } })
+  const [publishedPage, setPublishedPage] = useState(1)
+  const [draftPage, setDraftPage] = useState(1)
+  const [refreshVersion, setRefreshVersion] = useState(0)
+  const [loadedKey, setLoadedKey] = useState('')
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
   const [isEditing, setIsEditing] = useState(false)
@@ -20,34 +24,41 @@ function Profile() {
   })
   const [errors, setErrors] = useState({})
   const [isSaving, setIsSaving] = useState(false)
+  const requestKey = `${publishedPage}:${draftPage}:${refreshVersion}`
 
   useEffect(() => {
     let isCurrent = true
     const controller = new AbortController()
 
-    fetchMyPosts({ page: 1, limit: 50 }, { signal: controller.signal })
-      .then(({ posts: accountPosts }) => {
-        if (isCurrent) setPosts(accountPosts)
+    Promise.all([
+      fetchMyPosts({ page: publishedPage, limit: 10, status: 'published' }, { signal: controller.signal }),
+      fetchMyPosts({ page: draftPage, limit: 10, status: 'draft' }, { signal: controller.signal }),
+    ])
+      .then(([published, drafts]) => {
+        if (!isCurrent) return
+        setPublishedResult(published)
+        setDraftResult(drafts)
+        setLoadError('')
+        setLoadedKey(requestKey)
       })
       .catch((error) => {
         if (isCurrent && error.code !== 'ERR_CANCELED') {
           setLoadError('Your stories could not be loaded. Please try again.')
+          setLoadedKey(requestKey)
         }
-      })
-      .finally(() => {
-        if (isCurrent) setIsLoading(false)
       })
 
     return () => {
       isCurrent = false
       controller.abort()
     }
-  }, [fetchMyPosts])
+  }, [draftPage, fetchMyPosts, publishedPage, refreshVersion, requestKey])
 
   if (!user) return null
 
-  const publishedPosts = posts.filter((post) => post.status === 'published')
-  const drafts = posts.filter((post) => post.status === 'draft')
+  const publishedPosts = publishedResult.posts
+  const drafts = draftResult.posts
+  const isLoading = loadedKey !== requestKey
   const initials = user.displayName.split(' ').map((part) => part[0]).join('').slice(0, 2)
 
   const saveProfile = async (event) => {
@@ -83,7 +94,13 @@ function Profile() {
 
     try {
       await deletePost(post.id)
-      setPosts((current) => current.filter((item) => item.id !== post.id))
+      if (post.status === 'published' && publishedPosts.length === 1 && publishedPage > 1) {
+        setPublishedPage((current) => current - 1)
+      } else if (post.status === 'draft' && drafts.length === 1 && draftPage > 1) {
+        setDraftPage((current) => current - 1)
+      } else {
+        setRefreshVersion((current) => current + 1)
+      }
     } catch {
       setActionError('The story could not be deleted. Please try again.')
     }
@@ -123,8 +140,8 @@ function Profile() {
       </section>
 
       <div className="profile-stats">
-        <span><strong>{publishedPosts.length}</strong>Published stories</span>
-        <span><strong>{drafts.length}</strong>Saved drafts</span>
+        <span><strong>{publishedResult.pagination.total}</strong>Published stories</span>
+        <span><strong>{draftResult.pagination.total}</strong>Saved drafts</span>
       </div>
 
       {actionError && <p className="profile-modal__error" role="alert">{actionError}</p>}
@@ -141,6 +158,13 @@ function Profile() {
             <Link className="profile-button" to="/create">Write your first story</Link>
           </>
         )}
+        {!isLoading && !loadError && publishedResult.pagination.totalPages > 1 && (
+          <div className="profile-section__actions" aria-label="Published story pages">
+            <button className="profile-button" type="button" disabled={publishedPage <= 1} onClick={() => setPublishedPage((current) => current - 1)}>Previous</button>
+            <span>Page {publishedPage} of {publishedResult.pagination.totalPages}</span>
+            <button className="profile-button" type="button" disabled={publishedPage >= publishedResult.pagination.totalPages} onClick={() => setPublishedPage((current) => current + 1)}>Next</button>
+          </div>
+        )}
       </section>
 
       <section className="profile-section" aria-labelledby="draft-heading">
@@ -148,6 +172,13 @@ function Profile() {
         {isLoading ? <p className="profile-empty" role="status">Loading drafts...</p> : drafts.length ? (
           <div className="profile-story-list">{drafts.map(renderStory)}</div>
         ) : <p className="profile-empty">No saved drafts.</p>}
+        {!isLoading && !loadError && draftResult.pagination.totalPages > 1 && (
+          <div className="profile-section__actions" aria-label="Draft pages">
+            <button className="profile-button" type="button" disabled={draftPage <= 1} onClick={() => setDraftPage((current) => current - 1)}>Previous</button>
+            <span>Page {draftPage} of {draftResult.pagination.totalPages}</span>
+            <button className="profile-button" type="button" disabled={draftPage >= draftResult.pagination.totalPages} onClick={() => setDraftPage((current) => current + 1)}>Next</button>
+          </div>
+        )}
       </section>
 
       {isEditing && (

@@ -3,7 +3,7 @@ import { ArrowLeft, Eye, Upload } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { usePosts } from '../../context/usePosts.js'
 import { useAuth } from '../../context/useAuth.js'
-import { calculateReadingTime, loadCreationDraft } from '../../services/postStorage.js'
+import { calculateReadingTime, clearCreationDraft, loadCreationDraft } from '../../services/postStorage.js'
 import './StoryEditor.scss'
 
 const categories = ['Technology', 'Design', 'Lifestyle', 'Culture', 'Productivity']
@@ -35,6 +35,8 @@ function StoryEditor({ mode = 'create', post = null }) {
   const [draftStatus, setDraftStatus] = useState('')
   const [isPreview, setIsPreview] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const submissionLockRef = useRef(false)
+  const [postStatus, setPostStatus] = useState(post?.status || 'draft')
   const [isReady, setIsReady] = useState(mode !== 'create')
   const [savedDraft, setSavedDraft] = useState(post?.status === 'draft' ? post : null)
   const postIdRef = useRef(post?.id || null)
@@ -43,7 +45,28 @@ function StoryEditor({ mode = 'create', post = null }) {
   const autosaveTimerRef = useRef(null)
   const saveVersionRef = useRef(0)
   const savedVersionRef = useRef(0)
+  const legacyDraftRef = useRef(false)
   const [saveVersion, setSaveVersion] = useState(0)
+
+  const restoreLegacyDraft = () => {
+    const legacyDraft = loadCreationDraft()
+    if (!legacyDraft) return false
+
+    legacyDraftRef.current = true
+    const restoredForm = {
+      title: typeof legacyDraft.title === 'string' ? legacyDraft.title : '',
+      excerpt: typeof legacyDraft.excerpt === 'string' ? legacyDraft.excerpt : '',
+      category: typeof legacyDraft.category === 'string' ? legacyDraft.category : '',
+      content: typeof legacyDraft.content === 'string' ? legacyDraft.content : '',
+      imageKey: null,
+    }
+    formRef.current = restoredForm
+    setForm(restoredForm)
+    saveVersionRef.current = 1
+    setSaveVersion(1)
+    setDraftStatus('A browser-saved draft was restored and will be copied to your account.')
+    return true
+  }
 
   useEffect(() => {
     if (mode !== 'create') return undefined
@@ -54,21 +77,7 @@ function StoryEditor({ mode = 'create', post = null }) {
       .then(async ({ posts }) => {
         if (!isCurrent) return
         if (posts.length === 0) {
-          const legacyDraft = loadCreationDraft()
-          if (legacyDraft) {
-            const restoredForm = {
-              title: typeof legacyDraft.title === 'string' ? legacyDraft.title : '',
-              excerpt: typeof legacyDraft.excerpt === 'string' ? legacyDraft.excerpt : '',
-              category: typeof legacyDraft.category === 'string' ? legacyDraft.category : '',
-              content: typeof legacyDraft.content === 'string' ? legacyDraft.content : '',
-              imageKey: null,
-            }
-            formRef.current = restoredForm
-            setForm(restoredForm)
-            saveVersionRef.current = 1
-            setSaveVersion(1)
-            setDraftStatus('A browser-saved draft was restored and will be copied to your account.')
-          }
+          restoreLegacyDraft()
           return
         }
         const draft = await fetchPost(posts[0].id, { signal: controller.signal })
@@ -89,7 +98,11 @@ function StoryEditor({ mode = 'create', post = null }) {
       })
       .catch((error) => {
         if (isCurrent && error.code !== 'ERR_CANCELED') {
-          setDraftStatus('Saved drafts could not be loaded. You can still start a new story.')
+          if (!restoreLegacyDraft()) {
+            setDraftStatus('Saved drafts could not be loaded. You can still start a new story.')
+          } else {
+            setDraftStatus('Your browser draft is restored. Connect to the API to migrate it.')
+          }
         }
       })
       .finally(() => {
@@ -121,7 +134,17 @@ function StoryEditor({ mode = 'create', post = null }) {
         postIdRef.current = draft.id
         setSavedDraft(draft)
         savedVersionRef.current = version
-        setDraftStatus('Draft saved to your account.')
+        if (legacyDraftRef.current) {
+          try {
+            clearCreationDraft()
+            legacyDraftRef.current = false
+            setDraftStatus('Browser draft copied to your account.')
+          } catch {
+            setDraftStatus('Draft saved to your account; the old browser copy remains.')
+          }
+        } else {
+          setDraftStatus('Draft saved to your account.')
+        }
         return draft
       } catch (error) {
         const apiError = getApiError(error)
@@ -183,15 +206,27 @@ function StoryEditor({ mode = 'create', post = null }) {
   }
 
   const saveDraft = async () => {
-    if (!validate('draft')) return
+    if (submissionLockRef.current || !validate('draft')) return
+    submissionLockRef.current = true
+    setIsSubmitting(true)
     window.clearTimeout(autosaveTimerRef.current)
-    if (savePromiseRef.current) await savePromiseRef.current
-    const draft = await saveDraftValues(formRef.current, saveVersionRef.current)
-    if (draft) navigate(`/post/${draft.id}/edit`, { replace: true })
+    try {
+      if (savePromiseRef.current) await savePromiseRef.current
+      const draft = await saveDraftValues(formRef.current, saveVersionRef.current)
+      if (draft) {
+        navigate(`/post/${draft.id}/edit`, { replace: true })
+        return
+      }
+    } finally {
+      submissionLockRef.current = false
+      setIsSubmitting(false)
+    }
   }
 
   const discardDraft = async () => {
-    if (!postIdRef.current || !window.confirm('Discard this saved draft?')) return
+    if (submissionLockRef.current || !postIdRef.current || !window.confirm('Discard this saved draft?')) return
+    submissionLockRef.current = true
+    setIsSubmitting(true)
 
     try {
       window.clearTimeout(autosaveTimerRef.current)
@@ -207,12 +242,16 @@ function StoryEditor({ mode = 'create', post = null }) {
       if (mode === 'edit') navigate('/profile')
     } catch {
       setDraftStatus('Draft could not be discarded. Please try again.')
+    } finally {
+      submissionLockRef.current = false
+      setIsSubmitting(false)
     }
   }
 
   const publishStory = async (event) => {
     event?.preventDefault()
-    if (isSubmitting || !validate('published')) return
+    if (submissionLockRef.current || !validate('published')) return
+    submissionLockRef.current = true
     setIsSubmitting(true)
 
     try {
@@ -222,28 +261,55 @@ function StoryEditor({ mode = 'create', post = null }) {
       const publishedPost = postIdRef.current
         ? await updatePost(postIdRef.current, payload)
         : await createPost(payload)
+      try {
+        clearCreationDraft()
+        legacyDraftRef.current = false
+      } catch {
+        setDraftStatus('Published successfully; the old browser draft could not be cleared.')
+      }
       navigate(`/post/${publishedPost.id}`)
     } catch (error) {
       const apiError = getApiError(error)
       setErrors(apiError?.fields || { form: apiError?.message || 'The story could not be published.' })
+      submissionLockRef.current = false
       setIsSubmitting(false)
     }
   }
 
   const saveChanges = async (event) => {
     event.preventDefault()
-    if (isSubmitting || !validate(post?.status === 'published' ? 'published' : 'draft')) return
+    if (submissionLockRef.current || !validate(postStatus)) return
+    submissionLockRef.current = true
     setIsSubmitting(true)
 
     try {
       const updatedPost = await updatePost(post.id, {
         ...form,
-        status: post.status,
+        status: postStatus,
       })
+      setPostStatus(updatedPost.status)
       navigate(`/post/${updatedPost.id}`)
     } catch (error) {
       const apiError = getApiError(error)
       setErrors(apiError?.fields || { form: apiError?.message || 'The story could not be saved.' })
+      submissionLockRef.current = false
+      setIsSubmitting(false)
+    }
+  }
+
+  const unpublishStory = async () => {
+    if (submissionLockRef.current || !window.confirm('Move this story back to drafts?')) return
+    submissionLockRef.current = true
+    setIsSubmitting(true)
+
+    try {
+      const updatedPost = await updatePost(post.id, { status: 'draft' })
+      setPostStatus(updatedPost.status)
+    } catch (error) {
+      const apiError = getApiError(error)
+      setErrors(apiError?.fields || { form: apiError?.message || 'The story could not be unpublished.' })
+    } finally {
+      submissionLockRef.current = false
       setIsSubmitting(false)
     }
   }
@@ -307,7 +373,7 @@ function StoryEditor({ mode = 'create', post = null }) {
 
         <div className="story-editor__field">
           <label htmlFor="category">Category</label>
-          <select id="category" name="category" value={form.category} onChange={updateField} aria-invalid={Boolean(errors.category)} aria-describedby={errors.category ? 'category-error' : undefined}>
+          <select id="category" name="category" value={form.category} onChange={updateField} disabled={isSubmitting} aria-invalid={Boolean(errors.category)} aria-describedby={errors.category ? 'category-error' : undefined}>
             <option value="">Choose category</option>
             {categories.map((category) => <option key={category} value={category}>{category}</option>)}
           </select>
@@ -316,13 +382,13 @@ function StoryEditor({ mode = 'create', post = null }) {
 
         <div className="story-editor__field">
           <label htmlFor="title">Title</label>
-          <input id="title" name="title" value={form.title} onChange={updateField} aria-invalid={Boolean(errors.title)} aria-describedby={errors.title ? 'title-error' : undefined} />
+          <input id="title" name="title" value={form.title} onChange={updateField} disabled={isSubmitting} aria-invalid={Boolean(errors.title)} aria-describedby={errors.title ? 'title-error' : undefined} />
           {errors.title && <p id="title-error" className="story-editor__error">{errors.title}</p>}
         </div>
 
         <div className="story-editor__field">
           <label htmlFor="excerpt">Excerpt</label>
-          <textarea id="excerpt" name="excerpt" rows="3" value={form.excerpt} onChange={updateField} aria-invalid={Boolean(errors.excerpt)} aria-describedby={errors.excerpt ? 'excerpt-error' : undefined} />
+          <textarea id="excerpt" name="excerpt" rows="3" value={form.excerpt} onChange={updateField} disabled={isSubmitting} aria-invalid={Boolean(errors.excerpt)} aria-describedby={errors.excerpt ? 'excerpt-error' : undefined} />
           {errors.excerpt && <p id="excerpt-error" className="story-editor__error">{errors.excerpt}</p>}
         </div>
 
@@ -331,7 +397,7 @@ function StoryEditor({ mode = 'create', post = null }) {
             <label htmlFor="content">Article content</label>
             <span>{wordCount} words · {calculateReadingTime(form.content)}</span>
           </div>
-          <textarea id="content" name="content" rows="14" value={form.content} onChange={updateField} aria-invalid={Boolean(errors.content)} aria-describedby={errors.content ? 'content-error' : undefined} />
+          <textarea id="content" name="content" rows="14" value={form.content} onChange={updateField} disabled={isSubmitting} aria-invalid={Boolean(errors.content)} aria-describedby={errors.content ? 'content-error' : undefined} />
           {errors.content && <p id="content-error" className="story-editor__error">{errors.content}</p>}
         </div>
 
@@ -341,8 +407,8 @@ function StoryEditor({ mode = 'create', post = null }) {
           {mode === 'create' ? (
             <>
               <button type="button" className="story-editor__secondary" onClick={saveDraft} disabled={isSubmitting}>Save draft</button>
-              {savedDraft && <button type="button" className="story-editor__secondary" onClick={discardDraft}>Discard draft</button>}
-              <button type="button" className="story-editor__secondary" onClick={() => setIsPreview(true)}>
+              {savedDraft && <button type="button" className="story-editor__secondary" onClick={discardDraft} disabled={isSubmitting}>Discard draft</button>}
+              <button type="button" className="story-editor__secondary" onClick={() => setIsPreview(true)} disabled={isSubmitting}>
                 <Eye size={17} aria-hidden="true" /> Preview
               </button>
               <button type="submit" className="story-editor__publish" disabled={isSubmitting}>
@@ -352,12 +418,15 @@ function StoryEditor({ mode = 'create', post = null }) {
             </>
           ) : (
             <>
-              {post.status === 'draft' && <button type="button" className="story-editor__secondary" onClick={discardDraft}>Delete draft</button>}
-              <button type="button" className="story-editor__secondary" onClick={() => setIsPreview(true)}>
+              {postStatus === 'draft' && <button type="button" className="story-editor__secondary" onClick={discardDraft} disabled={isSubmitting}>Delete draft</button>}
+              <button type="button" className="story-editor__secondary" onClick={() => setIsPreview(true)} disabled={isSubmitting}>
                 <Eye size={17} aria-hidden="true" /> Preview
               </button>
-              {post.status === 'draft' && (
+              {postStatus === 'draft' && (
                 <button type="button" className="story-editor__secondary" onClick={publishStory} disabled={isSubmitting}>Publish story</button>
+              )}
+              {postStatus === 'published' && (
+                <button type="button" className="story-editor__secondary" onClick={unpublishStory} disabled={isSubmitting}>Unpublish story</button>
               )}
               <button type="submit" className="story-editor__publish" disabled={isSubmitting}>
                 {isSubmitting ? 'Saving...' : 'Save changes'}
